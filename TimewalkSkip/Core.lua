@@ -70,26 +70,30 @@ local function Waiting()
     end
     return list
 end
-local function GameAccepts()
-    local e = C_LFGList.GetActiveEntryInfo()
-    if not e then return false end
-    if issecretvalue and issecretvalue(e.autoAccept) then return false end
-    return e.autoAccept == true
+-- A party has to become a raid before a sixth player fits.
+local function MakeRaid(clicked)
+    if state ~= "listed" or not Leads() or not IsInGroup() or IsInRaid() then return end
+    if clicked or not db.blocked.raid then Try("raid", C_PartyInfo.ConvertToRaid) end
 end
--- clicked: from the Accept button, where the game always allows it.
-local function Accept(clicked)
-    if state ~= "listed" or not Leads() then return end
-    if IsInGroup() and not IsInRaid() and (clicked or not db.blocked.raid) then
-        Try("raid", C_PartyInfo.ConvertToRaid)
-    end
-    if GameAccepts() or (db.blocked.invite and not clicked) then return end
+-- From a click only: the game accepts one applicant per click and refuses more.
+local function AcceptNext()
     local room = (IsInRaid() and Full() or math.min(Full(), 5)) - Members() - (C_LFGList.GetNumInvitedApplicantMembers() or 0)
+    if room < 1 and IsInGroup() and not IsInRaid() then return MakeRaid(true) end
     for _, a in ipairs(Waiting()) do
-        if a.size <= room and (clicked or not asked[a.id]) then
-            asked[a.id] = true
-            if not Try("invite", C_LFGList.InviteApplicant, a.id) and not clicked then return end
-            room = room - a.size
+        -- The list can lag behind quick clicks, so the same player isn't tried twice in a row.
+        if a.size <= room and GetTime() - (asked[a.id] or -10) > 3 then
+            asked[a.id] = GetTime()
+            return Try("invite", C_LFGList.InviteApplicant, a.id)
         end
+    end
+end
+-- Takes up an open listing for one of the three raids: after a /reload, or one made in the game's own window.
+local function Adopt()
+    if state ~= "idle" or not Listed() or not Leads() then return end
+    local entry = C_LFGList.GetActiveEntryInfo()
+    local info = entry and entry.activityIDs and C_LFGList.GetActivityInfoTable(entry.activityIDs[1])
+    for i, raid in ipairs(RAIDS) do
+        if info and info.mapID == raid.map then db.raid, state = i, "listed" end
     end
 end
 
@@ -165,14 +169,18 @@ local function CloseAndShare()
     Share()
 end
 
--- One line in the group's own chat, raid or party.
+-- A raid warning needs the lead or an assistant. Without it the text goes to the raid's chat.
+local function Send(text)
+    local canWarn = not IsInRaid() or UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
+    return Try("message", C_ChatInfo.SendChatMessage, text, canWarn and "RAID_WARNING" or "RAID")
+end
+-- One line to the group.
 local function Chat(text)
     if not IsInGroup() then return Say("You aren't in a group.") end
     if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
         return Say("The game blocks addon messages during a boss fight. Try again after it.")
     end
-    local channel = not IsInGroup(LE_PARTY_CATEGORY_HOME) and "INSTANCE_CHAT" or IsInRaid() and "RAID" or "PARTY"
-    Try("message", C_ChatInfo.SendChatMessage, text, channel)
+    Send(text)
 end
 local function Leave()
     if not IsInGroup() then return Say("You aren't in a group.") end
@@ -198,8 +206,7 @@ local function Thank(run, n)
         C_Timer.After(1, function() Thank(run, n) end)
         return
     end
-    local canWarn = not IsInRaid() or UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
-    if not Try("message", C_ChatInfo.SendChatMessage, db.message, canWarn and "RAID_WARNING" or "RAID") then
+    if not Send(db.message) then
         thanking = false
         Say("The message didn't go out.")
         return Update()
@@ -311,10 +318,9 @@ function Update()
     ui.list:SetEnabled(state == "idle" and not listed and not listing)
     ui.close:SetEnabled(IsInGroup() and not thanking)
     ui.close:SetText(state == "listed" and string.format("2. Close, share quest (%d/%d)", count, full) or "2. Share quest")
-    local needsClick = state == "listed" and Leads() and ((db.blocked.invite and not GameAccepts() and #Waiting() > 0)
-        or (db.blocked.raid and IsInGroup() and not IsInRaid()))
-    ui.accept:SetShown(needsClick and true or false)
-    if needsClick then ui.accept:SetText("Accept applicants (" .. #Waiting() .. ")") end
+    local waiting = state == "listed" and #Waiting() or 0
+    ui.accept:SetText("Accept applicants (" .. waiting .. ")")
+    ui.accept:SetEnabled(waiting > 0 and Leads())
     ui.stop:SetText(thanking and "Stop" or "Start over")
     local text
     if ui.copy:IsShown() then text = "Press Ctrl+C, then Ctrl+V."
@@ -406,7 +412,7 @@ local function Build()
 
     ui.list = Button("1. List the group", 318, List)
     ui.list:SetPoint("TOPLEFT", 16, -146)
-    ui.accept = Button("", 318, function() Accept(true) end)
+    ui.accept = Button("", 318, AcceptNext)
     ui.accept:SetPoint("TOPLEFT", 16, -172)
     ui.close = Button("", 196, CloseAndShare)
     ui.close:SetPoint("TOPLEFT", 16, -198)
@@ -515,11 +521,9 @@ end
 function on.ADDON_ACTION_BLOCKED(name)
     if name == ADDON and trying and not refused then
         refused = true
-        if trying == "invite" or trying == "raid" then
-            db.blocked[trying] = true
-            asked = {}
-            Say("The game wants a click to accept applicants. The Accept button does it.")
-            if frame and not InCombatLockdown() then frame:Show() end
+        if trying == "raid" then
+            db.blocked.raid = true
+            Say("The game wants a click to make the group a raid. The Accept button does it when the party is full.")
         else
             Say("The game refused a step: " .. trying .. ".")
         end
@@ -527,6 +531,7 @@ function on.ADDON_ACTION_BLOCKED(name)
 end
 on.ADDON_ACTION_FORBIDDEN = on.ADDON_ACTION_BLOCKED
 function on.PLAYER_ENTERING_WORLD()
+    Adopt()
     if state == "idle" and not Listed() then db.raid = ThisWeek() or db.raid end
     if state == "shared" and InRaid() and not InCombatLockdown() then
         if not frame then Build() end
@@ -537,7 +542,8 @@ end
 function on.LFG_LIST_ACTIVE_ENTRY_UPDATE()
     if Listed() then
         if listing then listing, state = false, "listed" end
-        Accept()
+        Adopt()
+        MakeRaid()
     elseif state == "listed" then
         -- The game itself removes a listing when the group reaches the raid's limit.
         if Members() >= Full() then Share()
@@ -556,7 +562,8 @@ function on.LFG_LIST_ENTRY_CREATION_FAILED()
 end
 function on.GROUP_ROSTER_UPDATE()
     if state == "shared" and not IsInGroup() then state = "idle" end
-    Accept()
+    Adopt()
+    MakeRaid()
     if state == "listed" and not told and Members() >= Full() then
         told = true
         PlaySound(SOUNDKIT.READY_CHECK)
@@ -567,8 +574,9 @@ function on.GROUP_ROSTER_UPDATE()
         end
     end
 end
-on.LFG_LIST_APPLICANT_LIST_UPDATED = function() Accept() end
-on.LFG_LIST_APPLICANT_UPDATED = function() Accept() end
+-- These only refresh the number on the Accept button.
+on.LFG_LIST_APPLICANT_LIST_UPDATED = function() end
+on.LFG_LIST_APPLICANT_UPDATED = function() end
 
 function on.TRADE_SHOW() offered, giver = 0, GetUnitName("NPC") end
 function on.TRADE_ACCEPT_UPDATE(mine, theirs)

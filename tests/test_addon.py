@@ -41,6 +41,7 @@ function M:GetFrameLevel() return 1 end
 function M:SetAttribute(k, v) self.attrs[k] = v end
 function M:CreateFontString() return new("FontString") end
 function CreateFrame(k, name, parent) local f = new(k, name, parent); if k == "Frame" then f.CloseButton = new("Button") end return f end
+function GetTime() return G.now + 1000 end
 UIParent = new("Frame")
 LFGListFrame = { EntryCreation = new("Frame") }
 LFGListFrame.EntryCreation.shown = false
@@ -92,16 +93,16 @@ C_LFGList = {
   GetAvailableActivities = function() return { 1, 2, 3, 4 } end,
   GetActivityInfoTable = function(id) return ({
     { mapID = 564, difficultyID = 4, maxNumPlayers = 40 }, { mapID = 564, difficultyID = 33, maxNumPlayers = G.max },
-    { mapID = 603, difficultyID = 33, maxNumPlayers = 30 }, { mapID = 720, difficultyID = 33, maxNumPlayers = 30 } })[id] end,
+    { mapID = 603, difficultyID = 33, maxNumPlayers = 30 }, { mapID = 720, difficultyID = 33, maxNumPlayers = 30 }, { mapID = 2769, maxNumPlayers = 30 } })[id] end,
   GetApplicants = function() local r = {}; for id in pairs(G.apps) do r[#r + 1] = id end; table.sort(r); return r end,
   GetApplicantInfo = function(id) return G.apps[id] end,
   GetNumInvitedApplicantMembers = function() local n = 0; for _, a in pairs(G.apps) do if a.applicationStatus == "invited" then n = n + a.numMembers end end return n end,
-  InviteApplicant = function(id) if G.strict and G.needclick("InviteApplicant()") then return end; G.apps[id].applicationStatus = "invited"; log("invite " .. id) end,
+  InviteApplicant = function(id) if G.needclick("InviteApplicant()") then return end; G.click = false; G.apps[id].applicationStatus = "invited"; log("invite " .. id) end,
   CreateListing = function(d) assert(G.click); G.data = d; log("list " .. d.activityIDs[1]); return true end,
   RemoveListing = function() assert(G.click); G.entry = nil; log("unlist"); G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE") end,
   SetEntryTitle = function() log("title") end,
 }
-C_PartyInfo = { ConvertToRaid = function() G.raid = true; log("raid") end,
+C_PartyInfo = { ConvertToRaid = function() if G.strict and G.needclick("ConvertToRaid()") then return end; G.raid = true; log("raid") end,
   LeaveParty = function() log("leave " .. G.now); G.members, G.raid = 1, false; G.fire("GROUP_ROSTER_UPDATE") end }
 C_QuestLog = { GetLogIndexForQuestID = function(q) return G.quest and q or nil end, IsQuestFlaggedCompleted = function() return true end,
   IsPushableQuest = function() return true end, SetSelectedQuest = function() end }
@@ -115,7 +116,7 @@ function G.press(text)
 end
 function G.join(n) G.members = G.members + n; for id, a in pairs(G.apps) do if a.applicationStatus == "invited" then G.apps[id] = nil end end; G.fire("GROUP_ROSTER_UPDATE") end
 function G.apply(id, n) G.apps[id] = { applicationStatus = "applied", numMembers = n or 1 }; G.fire("LFG_LIST_APPLICANT_LIST_UPDATED") end
-function G.listed(auto) G.entry = { autoAccept = auto }; G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true) end
+function G.listed(auto) G.entry = { autoAccept = auto, activityIDs = G.data and G.data.activityIDs or { 2 } }; G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true) end
 '''
 TEXT = "Thank you for joining this skip raid, tips are appreciated and welcomed on Blue"
 
@@ -139,9 +140,10 @@ def start(G, auto=False, name="TW Black Temple skip"):
 def test_whole_run():
     lua, G = game(); start(G)
     assert G.data.isAutoAccept is True and list(G.data.activityIDs.values()) == [2]
-    G.apply(1); assert log(G)[-1] == "invite 1"
+    G.apply(1); assert G.press("Accept applicants (1)"); assert log(G)[-1] == "invite 1"
     G.join(1); assert "raid" in log(G)
     for i in range(2, 40): G.apply(i)
+    for _ in range(45): G.press("Accept applicants")
     assert sum(x.startswith("invite") for x in log(G)) == 29   # 30 with the leader, nobody over it
     G.join(28); assert G.members == 30 and "sound" in log(G)
     assert G.press("2. "); assert log(G)[-2:] == ["unlist", "share 47523"]
@@ -167,8 +169,8 @@ def test_chat_buttons():
     lua, G = game(members=3)
     sent = lambda: [tuple(c.values())[:2] for c in G.chat.values()]
     assert G.press("Share quest text"); G.raid = True; assert G.press("Goodbye")
-    assert sent() == [("Welcome all, when group is full I will share the quest :)", "PARTY"),
-                      ("Thank you so much for joining and for the tips :) Bye.", "RAID")]
+    assert sent() == [("Welcome all, when group is full I will share the quest :)", "RAID_WARNING"),
+                      ("Thank you so much for joining and for the tips :) Bye.", "RAID_WARNING")]
     assert not any(x.startswith("leave") for x in log(G))
     G.lock = True; G.press("Goodbye"); G.lock = False; G.members = 1; G.press("Goodbye"); assert len(sent()) == 2
 
@@ -185,13 +187,27 @@ def test_name_must_be_typed():
     lua, G = game(); G.name = "Black Temple skip"
     G.press("1. List"); assert log(G) == [] and "Type the group name" in said(G)
 
-def test_game_auto_accept_is_left_alone():
-    lua, G = game(); start(G, auto=True); G.apply(1); assert "invite 1" not in log(G)
+def test_accept_button_is_always_there():
+    lua, G = game()
+    button = [f for f in G.frames.values() if f.text == "Accept applicants (0)"][0]
+    assert button.shown and not button.enabled
+    start(G); G.apply(1, 3); G.apply(2)
+    assert not any("invite" in x for x in log(G)) and button.enabled
+    assert G.press("Accept applicants (2)"); assert log(G)[-1] == "invite 1"
+    assert G.press("Accept applicants (1)"); assert log(G)[-1] == "invite 2"
 
-def test_refused_invites_get_a_button():
-    lua, G = game(strict=True); start(G); G.apply(1); G.apply(2)
-    assert "invite 1" not in log(G) and said(G).count("wants a click") == 1
-    assert G.press("Accept applicants (2)"); assert log(G)[-2:] == ["invite 1", "invite 2"]
+def test_full_party_becomes_a_raid_by_click():
+    lua, G = game(strict=True, members=5); start(G); G.apply(1)
+    assert "raid" not in log(G)
+    G.press("Accept applicants"); assert log(G)[-1] == "raid"
+    G.press("Accept applicants"); assert log(G)[-1] == "invite 1"
+
+def test_listing_survives_a_reload():
+    for activity, taken in ((3, True), (5, False)):       # Ulduar, and a listing that is no skip raid
+        lua, G = game(entry=None)
+        G.data = lua.table(activityIDs=lua.table(activity)); G.listed(False); G.apply(1)
+        assert G.press("Accept applicants (1)") is taken
+        assert (lua.globals().TimewalkSkipDB.raid == 2) is taken
 
 def test_game_removes_full_listing():
     lua, G = game(max=10); start(G); G.members, G.raid, G.entry = 10, True, None
