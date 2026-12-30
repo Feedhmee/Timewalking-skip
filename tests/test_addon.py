@@ -27,6 +27,7 @@ function M:Hide() if self.shown then self.shown = false; if self.scripts.OnHide 
 function M:IsShown() return self.shown end
 M.IsVisible = M.IsShown
 function M:SetFocus() G.focus = self end
+function M:ClearFocus() if self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end end
 function IsControlKeyDown() return true end
 function M:SetText(t) self.text = t end
 function M:GetText() return self.text end
@@ -145,13 +146,21 @@ def test_whole_run():
     assert G.press("2. Close"); assert log(G)[-2:] == ["unlist", "share 47523"]
     G.inst = "raid"; G.fire("PLAYER_ENTERING_WORLD")
     assert G.press("4. Blue"); G.advance(60)
-    assert [tuple(c.values()) for c in G.chat.values()] == [(TEXT, "RAID_WARNING", t) for t in (0, 5, 10)]
+    assert [tuple(c.values()) for c in G.chat.values()] == [(TEXT, "RAID_WARNING", t) for t in (0, 10, 20)]
     assert not any(x.startswith("leave") for x in log(G))      # leaving is its own button
     assert G.press("5. Leave"); assert log(G)[-1].startswith("leave")
 
 def test_leaving_ends_the_thank_you():
     lua, G = game(members=5, raid=True, inst="raid"); G.press("4. Blue"); G.press("5. Leave"); G.advance(60)
     assert len(G.chat) == 1 and sum(x.startswith("leave") for x in log(G)) == 1
+
+def test_seconds_between_messages():
+    lua, G = game(members=5, raid=True, inst="raid")
+    box = [f for f in G.frames.values() if f.text == "10"][0]
+    for typed, used in (("3", 3), ("", 10), ("0", 10), ("999", 600)):
+        G.chat = lua.table(); G.now = 0
+        box.text = typed; G.press("4. Blue"); G.advance(2000)     # typed, never confirmed with Enter
+        assert [c[3] for c in G.chat.values()] == [0, used, 2 * used], typed
 
 def test_old_typo_is_replaced():
     lua, G = game(); lua.globals().TimewalkSkipDB.message = TEXT.replace("appreciated", "appriciated")
@@ -179,7 +188,7 @@ def test_game_removes_full_listing():
     G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); assert log(G)[-1] == "share 47523"
 
 def test_stop_keeps_you_in():
-    lua, G = game(members=5, raid=True, inst="raid"); G.press("4. Blue"); G.advance(6)
+    lua, G = game(members=5, raid=True, inst="raid"); G.press("4. Blue"); G.advance(11)
     assert G.press("Stop"); G.advance(60)
     assert len(G.chat) == 2 and not any(x.startswith("leave") for x in log(G))
 

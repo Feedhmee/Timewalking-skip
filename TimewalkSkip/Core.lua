@@ -8,7 +8,8 @@ local RAIDS = {
     { name = "Firelands", map = 720, quest = 57637, aura = 335150 },
 }
 local CATEGORY_RAIDS, TIMEWALKING_RAID = 3, 33
-local BLUE, GAP, TIMES = 6, 5, 3
+local BLUE, TIMES = 6, 3
+local GAP, MAX_GAP = 10, 600     -- seconds between the messages, unless the player sets another number
 local MIN_SIZE, MAX_SIZE = 10, 30
 local MESSAGE = "Thank you for joining this skip raid, tips are appreciated and welcomed on Blue"
 
@@ -195,10 +196,12 @@ local function Thank(run, n)
         Say("Thank-you sent. Click step 5 when you want to leave.")
         return Update()
     end
-    C_Timer.After(GAP, function() Thank(run, n + 1) end)
+    C_Timer.After(db.gap, function() Thank(run, n + 1) end)
 end
 local function StartThanks()
     if thanking then return end
+    ui.message:ClearFocus()     -- a text or number still being typed counts too
+    ui.gap:ClearFocus()
     if not InRaid() then return Say("Step 4 works inside the raid, with your group.") end
     thanks, thanking, told = thanks + 1, true, false
     Thank(thanks, 1)
@@ -317,7 +320,7 @@ local function Build()
     frame = CreateFrame("Frame", "TimewalkSkipFrame", UIParent, "BasicFrameTemplateWithInset")
     ui = { raids = {} }
     frame:Hide()
-    frame:SetSize(350, 410)
+    frame:SetSize(350, 436)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
@@ -426,8 +429,27 @@ local function Build()
     box:SetScript("OnEditFocusLost", Save)
     ui.message = box
 
+    local seconds = Label("Seconds between the messages:")
+    seconds:SetPoint("TOPLEFT", 18, -313)
+    local gap = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    gap:SetSize(44, 22)
+    gap:SetPoint("LEFT", seconds, "RIGHT", 12, 0)
+    gap:SetAutoFocus(false)
+    gap:SetNumeric(true)
+    gap:SetMaxLetters(3)
+    gap:SetText(tostring(db.gap))
+    gap:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    gap:SetScript("OnEscapePressed", function(self) self:SetText(tostring(db.gap)); self:ClearFocus() end)
+    gap:SetScript("OnEditFocusLost", function(self)
+        -- Empty or 0 goes back to the default.
+        local n = tonumber(self:GetText()) or 0
+        db.gap = n < 1 and GAP or math.min(n, MAX_GAP)
+        self:SetText(tostring(db.gap))
+    end)
+    ui.gap = gap
+
     ui.status = Label()
-    ui.status:SetPoint("TOPLEFT", 18, -314)
+    ui.status:SetPoint("TOPLEFT", 18, -340)
     ui.status:SetWidth(314)
     ui.tips = Label()
     ui.tips:SetPoint("BOTTOMLEFT", 18, 48)
@@ -468,6 +490,7 @@ function on.ADDON_LOADED(name)
     db.size = db.size or MAX_SIZE
     -- 0.1.0 saved its default text with a typo.
     if not db.message or db.message == MESSAGE:gsub("appreciated", "appriciated") then db.message = MESSAGE end
+    db.gap = db.gap or GAP
     db.tips = db.tips or 0
     local _, build = GetBuildInfo()
     if db.build ~= build then db.build, db.blocked = build, {} end
