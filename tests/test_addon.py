@@ -26,6 +26,8 @@ function M:Show() if not self.shown then self.shown = true; if self.scripts.OnSh
 function M:Hide() if self.shown then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end end end
 function M:IsShown() return self.shown end
 M.IsVisible = M.IsShown
+function M:SetFocus() G.focus = self end
+function IsControlKeyDown() return true end
 function M:SetText(t) self.text = t end
 function M:GetText() return self.text end
 function M:SetEnabled(e) self.enabled = e end
@@ -177,6 +179,12 @@ def test_outside_the_raid_nothing_is_sent():
 def test_missing_quest_and_week():
     lua, G = game(aura=335149, quest=False); start(G, name="ulduar SKIP"); G.join(2)
     G.press("2. Close"); assert "already finished" in said(G) and "Ulduar" in said(G)
+
+def test_copy_moves_on_to_the_name_box():
+    lua, G = game(); assert G.press("Copy")
+    assert G.focus.text == "Black Temple skip" and G.focus.shown
+    copy = G.focus; copy.scripts.OnKeyDown(copy, "C"); G.advance(1)
+    assert not copy.shown and lua.eval("G.focus == LFGListFrame.EntryCreation.Name")
 
 def test_name_box_goes_back():
     lua, G = game(); ec = lua.globals().LFGListFrame.EntryCreation

@@ -267,7 +267,7 @@ function Update()
         if i == db.raid then b:LockHighlight() else b:UnlockHighlight() end
         b:SetEnabled(state == "idle" and not Listed())
     end
-    ui.name:SetText("Group name, only you can type it: |cffffd100" .. Title() .. "|r" .. (borrowed and NameFits() and "  |cff40ff40OK|r" or ""))
+    ui.name:SetText("Group name: |cffffd100" .. Title() .. "|r" .. (borrowed and NameFits() and "  |cff40ff40OK|r" or ""))
     ui.size:SetText("Full at " .. Full() .. " players")
     local count, full, listed = Members(), Full(), Listed()
     ui.list:SetEnabled(state == "idle" and not listed and not listing)
@@ -279,7 +279,8 @@ function Update()
     if needsClick then ui.accept:SetText("Accept applicants (" .. #Waiting() .. ")") end
     ui.stop:SetText(thanking and "Stop" or "Start over")
     local text
-    if thanking then text = "Thanking the group, then leaving. Stop keeps you in the raid."
+    if ui.copy:IsShown() then text = "Press Ctrl+C, then Ctrl+V."
+    elseif thanking then text = "Thanking the group, then leaving. Stop keeps you in the raid."
     elseif listing then text = "Listing the group..."
     elseif state == "listed" then
         text = count >= full and "|cff40ff40The group is full. Click step 2.|r" or "Waiting for players. Step 2 also works before the group is full."
@@ -317,9 +318,44 @@ local function Build()
     end
     ui.name = Label()
     ui.name:SetPoint("TOPLEFT", 18, -68)
+    ui.name:SetWidth(240)
+    -- The game keeps the clipboard from addons, so the button selects the name for Ctrl+C and then
+    -- moves to the group's name box for Ctrl+V.
+    local copy = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    copy:Hide()
+    copy:SetSize(236, 20)
+    copy:SetPoint("TOPLEFT", 23, -62)
+    copy:SetAutoFocus(false)
+    copy:SetScript("OnTextChanged", function(self, typed)
+        if typed then self:SetText(Title()); self:HighlightText() end
+    end)
+    copy:SetScript("OnKeyDown", function(self, key)
+        if key ~= "C" or not IsControlKeyDown() then return end
+        C_Timer.After(0.1, function()      -- after the game has copied it
+            if not self:IsShown() then return end
+            self:Hide()
+            ui.name:Show()
+            if borrowed then
+                NameBox():SetFocus()
+                NameBox():HighlightText()  -- so that pasting replaces an older name
+            end
+        end)
+    end)
+    copy:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    copy:SetScript("OnEditFocusLost", function(self) self:Hide(); ui.name:Show(); Update() end)
+    ui.copy = copy
+    local copyButton = Button("Copy", 66, function()
+        ui.name:Hide()
+        copy:Show()
+        copy:SetText(Title())
+        copy:SetFocus()
+        copy:HighlightText()
+    end)
+    copyButton:SetPoint("TOPLEFT", 268, -60)
+
     ui.holder = CreateFrame("Frame", nil, frame)
     ui.holder:SetSize(300, 24)
-    ui.holder:SetPoint("TOPLEFT", 18, -84)
+    ui.holder:SetPoint("TOPLEFT", 18, -86)
 
     ui.size = Label()
     ui.size:SetPoint("TOPLEFT", 18, -120)
