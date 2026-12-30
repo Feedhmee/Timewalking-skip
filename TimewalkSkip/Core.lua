@@ -215,6 +215,26 @@ local function Stop()
     Update()
 end
 
+-- Tips ------------------------------------------------------------------------------------
+-- Gold that players trade during skip runs, counted until the Reset tips button. What you give back in the same trade is taken off.
+local offered, giver = 0, nil
+local function Money(copper) return GetMoneyString(copper, true) end
+local function OnSkip()
+    if state ~= "idle" then return true end
+    local _, _, _, _, _, _, _, map = GetInstanceInfo()
+    for _, raid in ipairs(RAIDS) do
+        if raid.map == map then return IsInGroup() end
+    end
+    return false
+end
+local function Tip()
+    if offered > 0 and OnSkip() then
+        db.tips = db.tips + offered
+        Say("Tip from " .. (giver or "a player") .. ": " .. Money(offered) .. ". This session: " .. Money(db.tips))
+    end
+    offered = 0
+end
+
 -- Window ----------------------------------------------------------------------------------
 local function Button(text, width, onClick, template)
     local b = CreateFrame("Button", nil, frame, template or "UIPanelButtonTemplate")
@@ -288,13 +308,14 @@ function Update()
     elseif state == "shared" then text = "Step 3: talk to Vormu, queue, and press Enter."
     else text = "Pick a raid, type the name, click step 1." end
     ui.status:SetText(text)
+    ui.tips:SetText("Tips this session: " .. Money(db.tips))
 end
 
 local function Build()
     frame = CreateFrame("Frame", "TimewalkSkipFrame", UIParent, "BasicFrameTemplateWithInset")
     ui = { raids = {} }
     frame:Hide()
-    frame:SetSize(350, 372)
+    frame:SetSize(350, 410)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
@@ -403,7 +424,11 @@ local function Build()
 
     ui.status = Label()
     ui.status:SetPoint("TOPLEFT", 18, -314)
-    ui.status:SetWidth(210)
+    ui.status:SetWidth(314)
+    ui.tips = Label()
+    ui.tips:SetPoint("BOTTOMLEFT", 18, 48)
+    ui.reset = Button("Reset tips", 90, function() db.tips = 0 end)
+    ui.reset:SetPoint("BOTTOMLEFT", 16, 14)
     ui.stop = Button("Start over", 90, Stop)
     ui.stop:SetPoint("BOTTOMRIGHT", -14, 14)
 
@@ -439,6 +464,7 @@ function on.ADDON_LOADED(name)
     db.size = db.size or MAX_SIZE
     -- 0.1.0 saved its default text with a typo.
     if not db.message or db.message == MESSAGE:gsub("appreciated", "appriciated") then db.message = MESSAGE end
+    db.tips = db.tips or 0
     local _, build = GetBuildInfo()
     if db.build ~= build then db.build, db.blocked = build, {} end
 end
@@ -499,6 +525,15 @@ function on.GROUP_ROSTER_UPDATE()
 end
 on.LFG_LIST_APPLICANT_LIST_UPDATED = function() Accept() end
 on.LFG_LIST_APPLICANT_UPDATED = function() Accept() end
+
+function on.TRADE_SHOW() offered, giver = 0, GetUnitName("NPC") end
+function on.TRADE_ACCEPT_UPDATE(mine, theirs)
+    -- Any change to the trade takes back both accepts, so the sum is right when someone accepts.
+    offered = (mine == 1 or theirs == 1) and (tonumber(GetTargetTradeMoney()) or 0) - (tonumber(GetPlayerTradeMoney()) or 0) or 0
+end
+function on.UI_INFO_MESSAGE(_, message)
+    if message == ERR_TRADE_COMPLETE then Tip() end
+end
 
 local events = CreateFrame("Frame")
 for event in pairs(on) do events:RegisterEvent(event) end

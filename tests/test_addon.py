@@ -59,7 +59,17 @@ function IsInGroup() return G.members > 1 end
 function IsInRaid() return G.raid end
 function UnitIsGroupLeader() return G.leader end
 function UnitIsGroupAssistant() return false end
-function GetInstanceInfo() return "x", G.inst end
+function GetInstanceInfo() return "x", G.inst, 0, "", 0, 0, false, G.map or 0 end
+function GetMoneyString(c) return math.floor(c / 10000) .. "g" end
+function GetUnitName() return "Payer" end
+function GetTargetTradeMoney() return G.theirs end
+function GetPlayerTradeMoney() return G.mine or 0 end
+ERR_TRADE_COMPLETE = "Trade complete."
+function G.trade(gold, done, back)
+  G.fire("TRADE_SHOW"); G.theirs, G.mine = gold * 10000, (back or 0) * 10000
+  G.fire("TRADE_ACCEPT_UPDATE", 0, 1); G.theirs = 0; G.fire("TRADE_CLOSED")
+  G.fire("UI_INFO_MESSAGE", 1, done and ERR_TRADE_COMPLETE or "Trade cancelled.")
+end
 function IsActivityLockedForCustomText() return G.locked or false end
 Enum = { LFGEntryPlaystyle = { None = 0 }, LFGEntryGeneralPlaystyle = { FunRelaxed = 2 }, LFGEntryVoiceMode = { None = 0 } }
 C_UnitAuras = { GetPlayerAuraBySpellID = function(id) return id == G.aura and {} or nil end }
@@ -185,6 +195,20 @@ def test_copy_moves_on_to_the_name_box():
     assert G.focus.text == "Black Temple skip" and G.focus.shown
     copy = G.focus; copy.scripts.OnKeyDown(copy, "C"); G.advance(1)
     assert not copy.shown and lua.eval("G.focus == LFGListFrame.EntryCreation.Name")
+
+def tips(lua): return lua.globals().TimewalkSkipDB.tips // 10000
+
+def test_tips():
+    lua, G = game(members=5, raid=True, inst="raid", map=564)
+    G.trade(500, True); G.trade(300, False); G.trade(100, True, 40)
+    assert tips(lua) == 560 and "Tip from Payer: 500g" in said(G)
+    G.inst, G.map = "none", 0; start(G); G.trade(50, True)
+    assert tips(lua) == 610                     # goes on over the next run
+    G.fire("ADDON_LOADED", "TimewalkSkip"); assert tips(lua) == 610   # and a reload
+    assert G.press("Reset tips"); assert tips(lua) == 0
+
+def test_trades_elsewhere_are_not_tips():
+    lua, G = game(members=5, raid=True, inst="raid", map=9999); G.trade(500, True); assert tips(lua) == 0
 
 def test_name_box_goes_back():
     lua, G = game(); ec = lua.globals().LFGListFrame.EntryCreation

@@ -7,6 +7,8 @@ World of Warcraft addon that runs a Timewalking raid skip group (Black Temple, U
 3. **Queue at Vormu** and press Enter. Your group gets the same question.
 4. **Blue mark, thank you, leave.** Click when everyone is in. It marks you with the blue square, sends the raid warning 3 times, 5 seconds apart, then leaves the raid. *Stop* keeps you in.
 
+The window also counts the gold players trade you during a skip run, until you click *Reset tips*. Gold sent by mail isn't counted.
+
 ## Why it isn't one click
 
 World of Warcraft needs a real click to list a group, to remove a listing, to enter a queued raid and to set a raid marker. It lets no addon write a group's name. If the game also refuses automatic invites, an **Accept applicants** button appears.
