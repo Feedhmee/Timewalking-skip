@@ -1,0 +1,10 @@
+## Interface: 120107
+## Title: Timewalk Skip
+## Notes: Runs a Timewalking raid skip group: listing, invites, quest sharing, thank-you message and leaving.
+## Author: Feedhmee
+## Version: 0.1.1
+## IconTexture: Interface\Icons\Spell_Holy_BorrowedTime
+## SavedVariables: TimewalkSkipDB
+## AddonCompartmentFunc: TimewalkSkip_Toggle
+
+Core.lua

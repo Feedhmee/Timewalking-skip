@@ -1,0 +1,190 @@
+"""Runs the addon against a small stand-in for the game. Needs: pip install lupa"""
+import pathlib
+from lupa.lua51 import LuaRuntime
+
+CORE = (pathlib.Path(__file__).parent.parent / "TimewalkSkip" / "Core.lua").read_text()
+MOCK = r'''
+G = { members = 1, raid = false, inst = "none", log = {}, chat = {}, timers = {}, now = 0, click = false,
+      name = "", apps = {}, entry = nil, quest = true, strict = false, max = 30, printed = {}, leader = true, lock = false }
+local function log(x) table.insert(G.log, x) end
+function G.fire(e, ...) for _, f in ipairs(G.frames) do if f.events and f.events[e] then f.scripts.OnEvent(f, e, ...) end end end
+function G.needclick(what) if not G.click then G.fire("ADDON_ACTION_BLOCKED", "TimewalkSkip", what); return true end end
+G.frames = {}
+local M = {}
+local function new(kind, name, parent)
+  local f = { scripts = {}, shown = true, enabled = true, events = {}, attrs = {}, parent = parent, text = "", points = {} }
+  setmetatable(f, { __index = function(_, k) return M[k] or function() end end })
+  table.insert(G.frames, f); if name then _G[name] = f end
+  return f
+end
+function M:SetScript(k, v) self.scripts[k] = v end
+function M:GetScript(k) return self.scripts[k] end
+function M:HookScript(k, v) local o = self.scripts[k]; self.scripts[k] = function(...) if o then o(...) end v(...) end end
+function M:RegisterEvent(e) self.events[e] = true end
+function M:SetShown(s) if s then self:Show() else self:Hide() end end
+function M:Show() if not self.shown then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end end
+function M:Hide() if self.shown then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end end end
+function M:IsShown() return self.shown end
+M.IsVisible = M.IsShown
+function M:SetText(t) self.text = t end
+function M:GetText() return self.text end
+function M:SetEnabled(e) self.enabled = e end
+function M:SetParent(p) self.parent = p end
+function M:SetPoint(...) table.insert(self.points, { ... }) end
+function M:ClearAllPoints() self.points = {} end
+function M:GetNumPoints() return #self.points end
+function M:GetPoint(i) return unpack(self.points[i]) end
+function M:GetFrameLevel() return 1 end
+function M:SetAttribute(k, v) self.attrs[k] = v end
+function M:CreateFontString() return new("FontString") end
+function CreateFrame(k, name, parent) local f = new(k, name, parent); if k == "Frame" then f.CloseButton = new("Button") end return f end
+UIParent = new("Frame")
+LFGListFrame = { EntryCreation = new("Frame") }
+LFGListFrame.EntryCreation.shown = false
+local box = new("EditBox", nil, LFGListFrame.EntryCreation); box:SetPoint("TOPLEFT", 5, -5)
+box.GetText = function() return G.name end
+box.SetText = function() error("the game forbids this") end
+box.scripts.OnTextChanged = function() end
+LFGListFrame.EntryCreation.Name = box
+SlashCmdList, SOUNDKIT = {}, { READY_CHECK = 1 }
+function PlaySound() log("sound") end
+function print(t) table.insert(G.printed, t) end
+function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+function GetBuildInfo() return "12.1.7", "1" end
+function InCombatLockdown() return false end
+function GetNumGroupMembers() return G.members > 1 and G.members or 0 end
+function IsInGroup() return G.members > 1 end
+function IsInRaid() return G.raid end
+function UnitIsGroupLeader() return G.leader end
+function UnitIsGroupAssistant() return false end
+function GetInstanceInfo() return "x", G.inst end
+function IsActivityLockedForCustomText() return G.locked or false end
+Enum = { LFGEntryPlaystyle = { None = 0 }, LFGEntryGeneralPlaystyle = { FunRelaxed = 2 }, LFGEntryVoiceMode = { None = 0 } }
+C_UnitAuras = { GetPlayerAuraBySpellID = function(id) return id == G.aura and {} or nil end }
+C_Timer = { After = function(s, f) table.insert(G.timers, { at = G.now + s, f = f }) end }
+function G.advance(s)
+  local stop = G.now + s
+  while true do
+    local k
+    for i, t in ipairs(G.timers) do if t.at <= stop and (not k or t.at < G.timers[k].at) then k = i end end
+    if not k then break end
+    local t = table.remove(G.timers, k); G.now = t.at; t.f()
+  end
+  G.now = stop
+end
+C_LFGList = {
+  HasActiveEntryInfo = function() return G.entry ~= nil end,
+  GetActiveEntryInfo = function() return G.entry end,
+  GetAvailableActivities = function() return { 1, 2, 3, 4 } end,
+  GetActivityInfoTable = function(id) return ({
+    { mapID = 564, difficultyID = 4, maxNumPlayers = 40 }, { mapID = 564, difficultyID = 33, maxNumPlayers = G.max },
+    { mapID = 603, difficultyID = 33, maxNumPlayers = 30 }, { mapID = 720, difficultyID = 33, maxNumPlayers = 30 } })[id] end,
+  GetApplicants = function() local r = {}; for id in pairs(G.apps) do r[#r + 1] = id end; table.sort(r); return r end,
+  GetApplicantInfo = function(id) return G.apps[id] end,
+  GetNumInvitedApplicantMembers = function() local n = 0; for _, a in pairs(G.apps) do if a.applicationStatus == "invited" then n = n + a.numMembers end end return n end,
+  InviteApplicant = function(id) if G.strict and G.needclick("InviteApplicant()") then return end; G.apps[id].applicationStatus = "invited"; log("invite " .. id) end,
+  CreateListing = function(d) assert(G.click); G.data = d; log("list " .. d.activityIDs[1]); return true end,
+  RemoveListing = function() assert(G.click); G.entry = nil; log("unlist"); G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE") end,
+  SetEntryTitle = function() log("title") end,
+}
+C_PartyInfo = { ConvertToRaid = function() G.raid = true; log("raid") end,
+  LeaveParty = function() log("leave " .. G.now); G.members, G.raid = 1, false; G.fire("GROUP_ROSTER_UPDATE") end }
+C_QuestLog = { GetLogIndexForQuestID = function(q) return G.quest and q or nil end, IsQuestFlaggedCompleted = function() return true end,
+  IsPushableQuest = function() return true end, SetSelectedQuest = function() end }
+function QuestLogPushQuest(i) log("share " .. i) end
+C_ChatInfo = { InChatMessagingLockdown = function() return G.lock end,
+  SendChatMessage = function(m, c) table.insert(G.chat, { m, c, G.now }) end }
+function G.press(text)
+  for _, f in ipairs(G.frames) do if f.scripts.OnClick and f.shown and f.enabled and f.text:find(text, 1, true) then
+    G.click = true; f.scripts.OnClick(f, "LeftButton", true); if f.attrs.type then f.scripts.OnClick(f, "LeftButton", false) end; G.click = false; return true end end
+  return false
+end
+function G.join(n) G.members = G.members + n; for id, a in pairs(G.apps) do if a.applicationStatus == "invited" then G.apps[id] = nil end end; G.fire("GROUP_ROSTER_UPDATE") end
+function G.apply(id, n) G.apps[id] = { applicationStatus = "applied", numMembers = n or 1 }; G.fire("LFG_LIST_APPLICANT_LIST_UPDATED") end
+function G.listed(auto) G.entry = { autoAccept = auto }; G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true) end
+'''
+TEXT = "Thank you for joining this skip raid, tips are appreciated and welcomed on Blue"
+
+def game(**kw):
+    lua = LuaRuntime()
+    lua.execute(MOCK)
+    G = lua.globals().G
+    for k, v in kw.items(): G[k] = v
+    lua.eval("function(s) return assert(loadstring(s, 'Core'))('TimewalkSkip') end")(CORE)
+    G.fire("ADDON_LOADED", "TimewalkSkip"); G.fire("PLAYER_ENTERING_WORLD")
+    lua.globals().TimewalkSkip_Toggle()
+    return lua, G
+
+log = lambda G: list(G.log.values())
+said = lambda G: " | ".join(G.printed.values())
+
+def start(G, auto=False, name="Black Temple skip"):
+    G.name = name
+    assert G.press("1. List"); G.listed(auto)
+
+def test_whole_run():
+    lua, G = game(); start(G)
+    assert G.data.isAutoAccept is True and list(G.data.activityIDs.values()) == [2]
+    G.apply(1); assert log(G)[-1] == "invite 1"
+    G.join(1); assert "raid" in log(G)
+    for i in range(2, 40): G.apply(i)
+    assert sum(x.startswith("invite") for x in log(G)) == 29   # 30 with the leader, nobody over it
+    G.join(28); assert G.members == 30 and "sound" in log(G)
+    assert G.press("2. Close"); assert log(G)[-2:] == ["unlist", "share 47523"]
+    G.inst = "raid"; G.fire("PLAYER_ENTERING_WORLD")
+    assert G.press("4. Blue"); G.advance(60)
+    assert [tuple(c.values()) for c in G.chat.values()] == [(TEXT, "RAID_WARNING", t) for t in (0, 5, 10)]
+    assert log(G)[-1] == "leave 15"
+
+def test_old_typo_is_replaced():
+    lua, G = game(); lua.globals().TimewalkSkipDB.message = TEXT.replace("appreciated", "appriciated")
+    G.fire("ADDON_LOADED", "TimewalkSkip"); assert lua.globals().TimewalkSkipDB.message == TEXT
+
+def test_marker_button():
+    lua, G = game()
+    b = [f for f in G.frames.values() if f.text and "4. Blue" in f.text][0]
+    assert (b.attrs.type, b.attrs.unit, b.attrs.marker, b.attrs.action) == ("raidtarget", "player", 6, "set")
+
+def test_name_must_be_typed():
+    lua, G = game(); G.name = "Black Temple"
+    G.press("1. List"); assert log(G) == [] and "Type the group name" in said(G)
+
+def test_game_auto_accept_is_left_alone():
+    lua, G = game(); start(G, auto=True); G.apply(1); assert "invite 1" not in log(G)
+
+def test_refused_invites_get_a_button():
+    lua, G = game(strict=True); start(G); G.apply(1); G.apply(2)
+    assert "invite 1" not in log(G) and said(G).count("wants a click") == 1
+    assert G.press("Accept applicants (2)"); assert log(G)[-2:] == ["invite 1", "invite 2"]
+
+def test_game_removes_full_listing():
+    lua, G = game(max=10); start(G); G.members, G.raid, G.entry = 10, True, None
+    G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); assert log(G)[-1] == "share 47523"
+
+def test_stop_keeps_you_in():
+    lua, G = game(members=5, raid=True, inst="raid"); G.press("4. Blue"); G.advance(6)
+    assert G.press("Stop"); G.advance(60)
+    assert len(G.chat) == 2 and not any(x.startswith("leave") for x in log(G))
+
+def test_waits_out_a_boss_fight():
+    lua, G = game(members=5, raid=True, inst="raid", lock=True); G.press("4. Blue"); G.advance(20)
+    assert len(G.chat) == 0; G.lock = False; G.advance(60); assert len(G.chat) == 3
+
+def test_outside_the_raid_nothing_is_sent():
+    lua, G = game(members=5, raid=True); G.press("4. Blue"); G.advance(60)
+    assert len(G.chat) == 0 and "leave" not in " ".join(log(G))
+
+def test_missing_quest_and_week():
+    lua, G = game(aura=335149, quest=False); start(G, name="ulduar SKIP"); G.join(2)
+    G.press("2. Close"); assert "already finished" in said(G) and "Ulduar" in said(G)
+
+def test_name_box_goes_back():
+    lua, G = game(); ec = lua.globals().LFGListFrame.EntryCreation
+    home = lambda: lua.eval("LFGListFrame.EntryCreation.Name.parent == LFGListFrame.EntryCreation")
+    assert not home()
+    ec.Show(ec); assert home()
+    assert list(ec.Name.points[1].values()) == ["TOPLEFT", 5, -5]
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_"): f(); print("ok", n)
