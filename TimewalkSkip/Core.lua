@@ -10,7 +10,6 @@ local RAIDS = {
 local CATEGORY_RAIDS, TIMEWALKING_RAID = 3, 33
 local BLUE, GAP, TIMES = 6, 5, 3
 local MIN_SIZE, MAX_SIZE = 10, 30
-local INVITE_LASTS = 60    -- seconds until an unanswered group invite is gone
 local MESSAGE = "Thank you for joining this skip raid, tips are appreciated and welcomed on Blue"
 
 local db, frame, ui
@@ -58,20 +57,11 @@ local function Full()
 end
 
 -- Applicants ------------------------------------------------------------------------------
-local function Name(id)
-    local name = C_LFGList.GetApplicantMemberInfo(id, 1)
-    if not name or (issecretvalue and issecretvalue(name)) then return end
-    return name
-end
-local function Joined(id)
-    local name = Name(id)
-    return name and (UnitInRaid(name) or UnitInParty(name))
-end
 local function Waiting()
     local list = {}
     for _, id in ipairs(C_LFGList.GetApplicants() or {}) do
         local a = C_LFGList.GetApplicantInfo(id)
-        if a and a.applicationStatus == "applied" and not Joined(id) then list[#list + 1] = { id = id, size = a.numMembers or 1 } end
+        if a and a.applicationStatus == "applied" then list[#list + 1] = { id = id, size = a.numMembers or 1 } end
     end
     return list
 end
@@ -81,57 +71,21 @@ local function GameAccepts()
     if issecretvalue and issecretvalue(e.autoAccept) then return false end
     return e.autoAccept == true
 end
--- The game takes one InviteApplicant per click. A plain group invite by name has no such limit, so
--- everyone who applied alone gets one at once. People who applied as a group are already grouped, so
--- only InviteApplicant works for them, one group per click.
-local function Pending(a)
-    return asked[a.id] and GetTime() - asked[a.id] < INVITE_LASTS
-end
-local function InviteByName(name)
-    -- With a full party this makes it a raid without asking.
-    local invite = not IsInRaid() and Members() >= 5 and C_PartyInfo.ConfirmInviteUnit or C_PartyInfo.InviteUnit
-    return Try("name", invite, name)
-end
--- clicked: from the invite button. It also asks again whoever let the first invite run out.
+-- clicked: from the Accept button, where the game always allows it.
 local function Accept(clicked)
     if state ~= "listed" or not Leads() then return end
-    local spent = false         -- the click paid for a call that needs one
     if IsInGroup() and not IsInRaid() and (clicked or not db.blocked.raid) then
         Try("raid", C_PartyInfo.ConvertToRaid)
-        spent = true
     end
-    if GameAccepts() then return end
-    local waiting = Waiting()
+    if GameAccepts() or (db.blocked.invite and not clicked) then return end
     local room = (IsInRaid() and Full() or math.min(Full(), 5)) - Members() - (C_LFGList.GetNumInvitedApplicantMembers() or 0)
-    for _, a in ipairs(waiting) do
-        if Pending(a) then room = room - a.size end
-    end
-    for _, a in ipairs(waiting) do
-        if a.size <= room and not Pending(a) and (clicked or not asked[a.id]) then
-            local sent
-            if a.size == 1 and not db.blocked.name then
-                local name = Name(a.id)
-                sent = name and InviteByName(name)
-                if sent then
-                    asked[a.id] = GetTime()
-                    C_Timer.After(INVITE_LASTS + 1, function() Accept(); Update() end)
-                end
-            elseif clicked and not spent then
-                spent = true
-                sent = Try("invite", C_LFGList.InviteApplicant, a.id)
-            end
-            if sent then room = room - a.size end
+    for _, a in ipairs(Waiting()) do
+        if a.size <= room and (clicked or not asked[a.id]) then
+            asked[a.id] = true
+            if not Try("invite", C_LFGList.InviteApplicant, a.id) and not clicked then return end
+            room = room - a.size
         end
     end
-end
--- How many applicants only a click can invite.
-local function NeedClick()
-    if state ~= "listed" or not Leads() or GameAccepts() then return 0 end
-    local n = 0
-    for _, a in ipairs(Waiting()) do
-        if not Pending(a) and (a.size > 1 or asked[a.id] or db.blocked.name) then n = n + 1 end
-    end
-    return n
 end
 
 -- Steps -----------------------------------------------------------------------------------
@@ -254,7 +208,7 @@ local function Stop()
         thanking = false
         Say("Stopped. You stay in the raid.")
     else
-        state, listing, db.open = "idle", false, false
+        state, listing = "idle", false
         if Listed() and Leads() then C_LFGList.RemoveListing() end
         Say("Started over.")
     end
@@ -308,7 +262,6 @@ local function BorrowBox()
 end
 
 function Update()
-    if state == "shared" then db.open = false end
     if not frame then return end
     for i, b in ipairs(ui.raids) do
         if i == db.raid then b:LockHighlight() else b:UnlockHighlight() end
@@ -320,10 +273,10 @@ function Update()
     ui.list:SetEnabled(state == "idle" and not listed and not listing)
     ui.close:SetEnabled(IsInGroup() and not thanking)
     ui.close:SetText(state == "listed" and string.format("2. Close listing, share quest (%d/%d)", count, full) or "2. Share quest")
-    local need = NeedClick()
-    local convert = state == "listed" and Leads() and db.blocked.raid and IsInGroup() and not IsInRaid()
-    ui.accept:SetShown((need > 0 or convert) and true or false)
-    ui.accept:SetText(need > 0 and "Invite the rest (" .. need .. ")" or "Make it a raid")
+    local needsClick = state == "listed" and Leads() and ((db.blocked.invite and not GameAccepts() and #Waiting() > 0)
+        or (db.blocked.raid and IsInGroup() and not IsInRaid()))
+    ui.accept:SetShown(needsClick and true or false)
+    if needsClick then ui.accept:SetText("Accept applicants (" .. #Waiting() .. ")") end
     ui.stop:SetText(thanking and "Stop" or "Start over")
     local text
     if ui.copy:IsShown() then text = "Press Ctrl+C, then Ctrl+V."
@@ -492,9 +445,10 @@ end
 function on.ADDON_ACTION_BLOCKED(name)
     if name == ADDON and trying and not refused then
         refused = true
-        if trying == "name" or trying == "raid" then
+        if trying == "invite" or trying == "raid" then
             db.blocked[trying] = true
-            Say("The game wants a click for that. Use the button between steps 1 and 2.")
+            asked = {}
+            Say("The game wants a click to accept applicants. The Accept button does it.")
             if frame and not InCombatLockdown() then frame:Show() end
         else
             Say("The game refused a step: " .. trying .. ".")
@@ -502,15 +456,8 @@ function on.ADDON_ACTION_BLOCKED(name)
     end
 end
 on.ADDON_ACTION_FORBIDDEN = on.ADDON_ACTION_BLOCKED
--- After a /reload, go on with this addon's own listing, never with another one.
-local function Resume()
-    if state == "idle" and db.open and Listed() then state = "listed" end
-end
 function on.PLAYER_ENTERING_WORLD()
-    if state == "idle" and not Listed() and not db.open then db.raid = ThisWeek() or db.raid end
-    Resume()
-    -- An old mark must not make a later listing of another kind look like this addon's.
-    C_Timer.After(10, function() if state ~= "listed" then db.open = false end end)
+    if state == "idle" and not Listed() then db.raid = ThisWeek() or db.raid end
     if state == "shared" and InRaid() and not InCombatLockdown() then
         if not frame then Build() end
         frame:Show()
@@ -519,13 +466,12 @@ function on.PLAYER_ENTERING_WORLD()
 end
 function on.LFG_LIST_ACTIVE_ENTRY_UPDATE()
     if Listed() then
-        Resume()
-        if listing then listing, state, db.open = false, "listed", true end
+        if listing then listing, state = false, "listed" end
         Accept()
     elseif state == "listed" then
         -- The game itself removes a listing when the group reaches the raid's limit.
         if Members() >= Full() then Share()
-        else state, db.open = "idle", false; Say("The listing is gone.") end
+        else state = "idle"; Say("The listing is gone.") end
     end
 end
 function on.LFG_LIST_ENTRY_CREATION_FAILED()
@@ -558,8 +504,7 @@ local events = CreateFrame("Frame")
 for event in pairs(on) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, ...)
     on[event](...)
-    if not db then return end
-    Update()
+    if db then Update() end
 end)
 
 SLASH_TIMEWALKSKIP1, SLASH_TIMEWALKSKIP2 = "/tws", "/timewalkskip"

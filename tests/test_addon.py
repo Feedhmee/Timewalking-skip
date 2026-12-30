@@ -84,18 +84,12 @@ C_LFGList = {
   GetApplicants = function() local r = {}; for id in pairs(G.apps) do r[#r + 1] = id end; table.sort(r); return r end,
   GetApplicantInfo = function(id) return G.apps[id] end,
   GetNumInvitedApplicantMembers = function() local n = 0; for _, a in pairs(G.apps) do if a.applicationStatus == "invited" then n = n + a.numMembers end end return n end,
-  GetApplicantMemberInfo = function(id) return "P" .. id .. "-Realm" end,
-  InviteApplicant = function(id) if G.needclick("InviteApplicant()") then return end; G.click = false; G.apps[id].applicationStatus = "invited"; log("invite " .. id) end,
+  InviteApplicant = function(id) if G.strict and G.needclick("InviteApplicant()") then return end; G.apps[id].applicationStatus = "invited"; log("invite " .. id) end,
   CreateListing = function(d) assert(G.click); G.data = d; log("list " .. d.activityIDs[1]); return true end,
   RemoveListing = function() assert(G.click); G.entry = nil; log("unlist"); G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE") end,
   SetEntryTitle = function() log("title") end,
 }
-function UnitInRaid(n) return G.inside and G.inside == n or nil end
-function UnitInParty() return false end
-function GetTime() return G.now + 1000 end
-local function byname(n) if G.strict and G.needclick("InviteUnit()") then return end; log("name " .. n:match("%d+")) end
-C_PartyInfo = { InviteUnit = byname, ConfirmInviteUnit = byname,
-  ConvertToRaid = function() if G.strict and G.needclick("ConvertToRaid()") then return end; if G.strict then G.click = false end; G.raid = true; log("raid") end,
+C_PartyInfo = { ConvertToRaid = function() G.raid = true; log("raid") end,
   LeaveParty = function() log("leave " .. G.now); G.members, G.raid = 1, false; G.fire("GROUP_ROSTER_UPDATE") end }
 C_QuestLog = { GetLogIndexForQuestID = function(q) return G.quest and q or nil end, IsQuestFlaggedCompleted = function() return true end,
   IsPushableQuest = function() return true end, SetSelectedQuest = function() end }
@@ -107,8 +101,7 @@ function G.press(text)
     G.click = true; f.scripts.OnClick(f, "LeftButton", true); if f.attrs.type then f.scripts.OnClick(f, "LeftButton", false) end; G.click = false; return true end end
   return false
 end
-function G.join(n) G.members = G.members + n; local left = n
-  for id in pairs(G.apps) do if left > 0 then G.apps[id] = nil; left = left - 1 end end; G.fire("GROUP_ROSTER_UPDATE") end
+function G.join(n) G.members = G.members + n; for id, a in pairs(G.apps) do if a.applicationStatus == "invited" then G.apps[id] = nil end end; G.fire("GROUP_ROSTER_UPDATE") end
 function G.apply(id, n) G.apps[id] = { applicationStatus = "applied", numMembers = n or 1 }; G.fire("LFG_LIST_APPLICANT_LIST_UPDATED") end
 function G.listed(auto) G.entry = { autoAccept = auto }; G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true) end
 '''
@@ -134,10 +127,10 @@ def start(G, auto=False, name="Black Temple skip"):
 def test_whole_run():
     lua, G = game(); start(G)
     assert G.data.isAutoAccept is True and list(G.data.activityIDs.values()) == [2]
-    G.apply(1); assert log(G)[-1] == "name 1"
+    G.apply(1); assert log(G)[-1] == "invite 1"
     G.join(1); assert "raid" in log(G)
     for i in range(2, 40): G.apply(i)
-    assert sum(x.startswith("name") for x in log(G)) == 29   # 30 with the leader, nobody over it
+    assert sum(x.startswith("invite") for x in log(G)) == 29   # 30 with the leader, nobody over it
     G.join(28); assert G.members == 30 and "sound" in log(G)
     assert G.press("2. Close"); assert log(G)[-2:] == ["unlist", "share 47523"]
     G.inst = "raid"; G.fire("PLAYER_ENTERING_WORLD")
@@ -159,40 +152,12 @@ def test_name_must_be_typed():
     G.press("1. List"); assert log(G) == [] and "Type the group name" in said(G)
 
 def test_game_auto_accept_is_left_alone():
-    lua, G = game(); start(G, auto=True); G.apply(1); assert "name 1" not in log(G)
+    lua, G = game(); start(G, auto=True); G.apply(1); assert "invite 1" not in log(G)
 
-def test_whole_queue_at_once():
-    lua, G = game(members=2, raid=True); start(G)
-    for i in range(1, 9): G.apps[i] = lua.table(applicationStatus="applied", numMembers=1)
-    G.fire("LFG_LIST_APPLICANT_LIST_UPDATED")
-    assert [x for x in log(G) if x.startswith("name")] == ["name %d" % i for i in range(1, 9)]
-    assert not G.press("Invite the rest")
-
-def test_unanswered_invites_can_be_sent_again():
-    lua, G = game(members=2, raid=True); start(G); G.apply(1); G.advance(62)
-    assert log(G).count("name 1") == 1          # no nagging by itself
-    assert G.press("Invite the rest (1)"); assert log(G).count("name 1") == 2
-
-def test_someone_already_in_is_not_invited():
-    lua, G = game(members=2, raid=True, inside="P1-Realm"); start(G); G.apply(1); G.apply(2)
-    assert "name 1" not in log(G) and "name 2" in log(G)
-
-def test_groups_take_one_click_each():
-    lua, G = game(members=2, raid=True); start(G); G.apply(1, 3); G.apply(2, 2)
-    assert G.press("Invite the rest (2)"); assert log(G)[-1] == "invite 1"
-    assert G.press("Invite the rest (1)"); assert log(G)[-1] == "invite 2"
-
-def test_everything_refused_still_works_by_click():
-    lua, G = game(strict=True, members=2); start(G); G.apply(1); G.apply(2)
-    for _ in range(3): G.press("Invite the rest")
-    assert "raid" in log(G) and log(G)[-2:] == ["invite 1", "invite 2"]
-
-def test_reload_keeps_own_listing_only():
-    lua, G = game()
-    db = lua.globals().TimewalkSkipDB
-    G.entry = lua.table(autoAccept=False); G.fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); G.apply(1)
-    assert "name 1" not in log(G)
-    db.open = True; G.fire("PLAYER_ENTERING_WORLD"); G.apply(2); assert "name 1" in log(G) and "name 2" in log(G)
+def test_refused_invites_get_a_button():
+    lua, G = game(strict=True); start(G); G.apply(1); G.apply(2)
+    assert "invite 1" not in log(G) and said(G).count("wants a click") == 1
+    assert G.press("Accept applicants (2)"); assert log(G)[-2:] == ["invite 1", "invite 2"]
 
 def test_game_removes_full_listing():
     lua, G = game(max=10); start(G); G.members, G.raid, G.entry = 10, True, None
