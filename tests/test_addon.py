@@ -56,6 +56,7 @@ function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 function GetBuildInfo() return "12.1.7", "1" end
 function InCombatLockdown() return false end
 function GetNumGroupMembers() return G.members > 1 and G.members or 0 end
+LE_PARTY_CATEGORY_HOME = 1
 function IsInGroup() return G.members > 1 end
 function IsInRaid() return G.raid end
 function UnitIsGroupLeader() return G.leader end
@@ -143,7 +144,7 @@ def test_whole_run():
     for i in range(2, 40): G.apply(i)
     assert sum(x.startswith("invite") for x in log(G)) == 29   # 30 with the leader, nobody over it
     G.join(28); assert G.members == 30 and "sound" in log(G)
-    assert G.press("2. Close"); assert log(G)[-2:] == ["unlist", "share 47523"]
+    assert G.press("2. "); assert log(G)[-2:] == ["unlist", "share 47523"]
     G.inst = "raid"; G.fire("PLAYER_ENTERING_WORLD")
     assert G.press("4. Blue"); G.advance(60)
     assert [tuple(c.values()) for c in G.chat.values()] == [(TEXT, "RAID_WARNING", t) for t in (0, 10, 20)]
@@ -161,6 +162,15 @@ def test_seconds_between_messages():
         G.chat = lua.table(); G.now = 0
         box.text = typed; G.press("4. Blue"); G.advance(2000)     # typed, never confirmed with Enter
         assert [c[3] for c in G.chat.values()] == [0, used, 2 * used], typed
+
+def test_chat_buttons():
+    lua, G = game(members=3)
+    sent = lambda: [tuple(c.values())[:2] for c in G.chat.values()]
+    assert G.press("Share quest text"); G.raid = True; assert G.press("Goodbye")
+    assert sent() == [("Welcome all, when group is full I will share the quest :)", "PARTY"),
+                      ("Thank you so much for joining and for the tips :) Bye.", "RAID")]
+    assert not any(x.startswith("leave") for x in log(G))
+    G.lock = True; G.press("Goodbye"); G.lock = False; G.members = 1; G.press("Goodbye"); assert len(sent()) == 2
 
 def test_old_typo_is_replaced():
     lua, G = game(); lua.globals().TimewalkSkipDB.message = TEXT.replace("appreciated", "appriciated")
@@ -202,7 +212,7 @@ def test_outside_the_raid_nothing_is_sent():
 
 def test_missing_quest_and_week():
     lua, G = game(aura=335149, quest=False); start(G, name="tw ulduar SKIP"); G.join(2)
-    G.press("2. Close"); assert "already finished" in said(G) and "Ulduar" in said(G)
+    G.press("2. "); assert "already finished" in said(G) and "Ulduar" in said(G)
 
 def test_copy_moves_on_to_the_name_box():
     lua, G = game(); assert G.press("Copy")

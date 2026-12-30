@@ -8,6 +8,8 @@ World of Warcraft addon that runs a Timewalking raid skip group (Black Temple, U
 4. **Blue mark, thank you.** Click when everyone is in. It marks you with the blue square and sends the raid warning 3 times, 10 seconds apart unless you set another number. *Stop* ends it early.
 5. **Leave group.** Leaves when you want to.
 
+Two buttons write in the group's chat: *Share quest text* welcomes people and says when the quest comes, and *Goodbye* thanks them before you leave.
+
 The window also counts the gold players trade you during a skip run, until you click *Reset tips*. Gold sent by mail isn't counted.
 
 ## Why it isn't one click

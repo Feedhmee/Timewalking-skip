@@ -13,6 +13,10 @@ local GAP, MAX_GAP = 10, 600     -- seconds between the messages, unless the pla
 local MIN_SIZE, MAX_SIZE = 10, 30
 local MESSAGE = "Thank you for joining this skip raid, tips are appreciated and welcomed on Blue"
 
+-- The game's fonts have no emoji, so the smileys are typed out.
+local WELCOME = "Welcome all, when group is full I will share the quest :)"
+local GOODBYE = "Thank you so much for joining and for the tips :) Bye."
+
 local db, frame, ui
 local state = "idle"        -- idle > listed > shared, then back to idle after leaving
 local listing, noAutoAccept  -- a listing was sent and not confirmed yet; the game refused auto-accept
@@ -161,6 +165,15 @@ local function CloseAndShare()
     Share()
 end
 
+-- One line in the group's own chat, raid or party.
+local function Chat(text)
+    if not IsInGroup() then return Say("You aren't in a group.") end
+    if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
+        return Say("The game blocks addon messages during a boss fight. Try again after it.")
+    end
+    local channel = not IsInGroup(LE_PARTY_CATEGORY_HOME) and "INSTANCE_CHAT" or IsInRaid() and "RAID" or "PARTY"
+    Try("message", C_ChatInfo.SendChatMessage, text, channel)
+end
 local function Leave()
     if not IsInGroup() then return Say("You aren't in a group.") end
     thanks, thanking = thanks + 1, false    -- also ends a thank-you that is still running
@@ -297,7 +310,7 @@ function Update()
     local count, full, listed = Members(), Full(), Listed()
     ui.list:SetEnabled(state == "idle" and not listed and not listing)
     ui.close:SetEnabled(IsInGroup() and not thanking)
-    ui.close:SetText(state == "listed" and string.format("2. Close listing, share quest (%d/%d)", count, full) or "2. Share quest")
+    ui.close:SetText(state == "listed" and string.format("2. Close, share quest (%d/%d)", count, full) or "2. Share quest")
     local needsClick = state == "listed" and Leads() and ((db.blocked.invite and not GameAccepts() and #Waiting() > 0)
         or (db.blocked.raid and IsInGroup() and not IsInRaid()))
     ui.accept:SetShown(needsClick and true or false)
@@ -320,7 +333,7 @@ local function Build()
     frame = CreateFrame("Frame", "TimewalkSkipFrame", UIParent, "BasicFrameTemplateWithInset")
     ui = { raids = {} }
     frame:Hide()
-    frame:SetSize(350, 436)
+    frame:SetSize(350, 462)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
@@ -395,25 +408,29 @@ local function Build()
     ui.list:SetPoint("TOPLEFT", 16, -146)
     ui.accept = Button("", 318, function() Accept(true) end)
     ui.accept:SetPoint("TOPLEFT", 16, -172)
-    ui.close = Button("", 318, CloseAndShare)
+    ui.close = Button("", 196, CloseAndShare)
     ui.close:SetPoint("TOPLEFT", 16, -198)
+    ui.welcome = Button("Share quest text", 118, function() Chat(WELCOME) end)
+    ui.welcome:SetPoint("LEFT", ui.close, "RIGHT", 4, 0)
     local three = Label("3. Talk to Vormu, queue, and press Enter.")
     three:SetPoint("TOPLEFT", 22, -230)
 
-    ui.thank = Button("4. Blue mark, thank you", 196, nil, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    ui.thank = Button("4. Blue mark, thank you", 318, nil, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     ui.thank:SetPoint("TOPLEFT", 16, -250)
     ui.thank:RegisterForClicks("AnyUp", "AnyDown")
     ui.thank:SetAttribute("type", "raidtarget")
     ui.thank:SetAttribute("action", "set")
     ui.thank:SetAttribute("unit", "player")
     ui.thank:SetAttribute("marker", BLUE)
-    ui.leave = Button("5. Leave group", 118, Leave)
-    ui.leave:SetPoint("LEFT", ui.thank, "RIGHT", 4, 0)
+    ui.goodbye = Button("Goodbye", 157, function() Chat(GOODBYE) end)
+    ui.goodbye:SetPoint("TOPLEFT", 16, -276)
+    ui.leave = Button("5. Leave group", 157, Leave)
+    ui.leave:SetPoint("LEFT", ui.goodbye, "RIGHT", 4, 0)
     ui.thank:HookScript("OnClick", function(_, _, down) if not down then StartThanks() end end)
 
     local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     box:SetSize(308, 22)
-    box:SetPoint("TOPLEFT", 22, -280)
+    box:SetPoint("TOPLEFT", 22, -306)
     box:SetAutoFocus(false)
     box:SetMaxLetters(255)
     box:SetText(db.message)
@@ -430,7 +447,7 @@ local function Build()
     ui.message = box
 
     local seconds = Label("Seconds between the messages:")
-    seconds:SetPoint("TOPLEFT", 18, -313)
+    seconds:SetPoint("TOPLEFT", 18, -339)
     local gap = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     gap:SetSize(44, 22)
     gap:SetPoint("LEFT", seconds, "RIGHT", 12, 0)
@@ -449,7 +466,7 @@ local function Build()
     ui.gap = gap
 
     ui.status = Label()
-    ui.status:SetPoint("TOPLEFT", 18, -340)
+    ui.status:SetPoint("TOPLEFT", 18, -366)
     ui.status:SetWidth(314)
     ui.tips = Label()
     ui.tips:SetPoint("BOTTOMLEFT", 18, 48)
