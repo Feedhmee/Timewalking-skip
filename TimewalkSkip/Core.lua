@@ -22,7 +22,7 @@ local Update
 
 local function Say(text) print("|cff5fb8ffTimewalk Skip:|r " .. text) end
 local function Raid() return RAIDS[db.raid] end
-local function Title() return Raid().name .. " skip" end
+local function Title() return "TW " .. Raid().name .. " skip" end
 local function Members() return math.max(GetNumGroupMembers() or 0, 1) end
 local function Leads() return not IsInGroup() or UnitIsGroupLeader("player") end
 local function Listed() return C_LFGList.HasActiveEntryInfo() end
@@ -160,10 +160,11 @@ local function CloseAndShare()
     Share()
 end
 
-local function Finish()
-    thanking = false
-    Say("Leaving the raid.")
+local function Leave()
+    if not IsInGroup() then return Say("You aren't in a group.") end
+    thanks, thanking = thanks + 1, false    -- also ends a thank-you that is still running
     state = "idle"
+    Say("Leaving the group.")
     Try("leave", C_PartyInfo.LeaveParty)
 end
 local function InRaid()
@@ -177,10 +178,6 @@ local function Thank(run, n)
         Say("You are no longer in the raid, so the thank-you stopped.")
         return Update()
     end
-    if n > TIMES then
-        Finish()
-        return Update()
-    end
     -- During a boss fight the game blocks addon messages. Wait for the end of it.
     if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
         if not told then told = true; Say("A boss fight is on. The message goes out after it.") end
@@ -190,7 +187,12 @@ local function Thank(run, n)
     local canWarn = not IsInRaid() or UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
     if not Try("message", C_ChatInfo.SendChatMessage, db.message, canWarn and "RAID_WARNING" or "RAID") then
         thanking = false
-        Say("The message didn't go out, so you stay in the raid.")
+        Say("The message didn't go out.")
+        return Update()
+    end
+    if n == TIMES then
+        thanking = false
+        Say("Thank-you sent. Click step 5 when you want to leave.")
         return Update()
     end
     C_Timer.After(GAP, function() Thank(run, n + 1) end)
@@ -206,7 +208,7 @@ local function Stop()
     thanks = thanks + 1
     if thanking then
         thanking = false
-        Say("Stopped. You stay in the raid.")
+        Say("Stopped the thank-you.")
     else
         state, listing = "idle", false
         if Listed() and Leads() then C_LFGList.RemoveListing() end
@@ -300,11 +302,11 @@ function Update()
     ui.stop:SetText(thanking and "Stop" or "Start over")
     local text
     if ui.copy:IsShown() then text = "Press Ctrl+C, then Ctrl+V."
-    elseif thanking then text = "Thanking the group, then leaving. Stop keeps you in the raid."
+    elseif thanking then text = "Thanking the group. Stop ends it."
     elseif listing then text = "Listing the group..."
     elseif state == "listed" then
         text = count >= full and "|cff40ff40The group is full. Click step 2.|r" or "Waiting for players. Step 2 also works before the group is full."
-    elseif InRaid() then text = "When everyone is in, click step 4."
+    elseif InRaid() then text = "When everyone is in, click step 4. Step 5 leaves the group."
     elseif state == "shared" then text = "Step 3: talk to Vormu, queue, and press Enter."
     else text = "Pick a raid, type the name, click step 1." end
     ui.status:SetText(text)
@@ -395,13 +397,15 @@ local function Build()
     local three = Label("3. Talk to Vormu, queue, and press Enter.")
     three:SetPoint("TOPLEFT", 22, -230)
 
-    ui.thank = Button("4. Blue mark, thank you, leave", 318, nil, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    ui.thank = Button("4. Blue mark, thank you", 196, nil, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     ui.thank:SetPoint("TOPLEFT", 16, -250)
     ui.thank:RegisterForClicks("AnyUp", "AnyDown")
     ui.thank:SetAttribute("type", "raidtarget")
     ui.thank:SetAttribute("action", "set")
     ui.thank:SetAttribute("unit", "player")
     ui.thank:SetAttribute("marker", BLUE)
+    ui.leave = Button("5. Leave group", 118, Leave)
+    ui.leave:SetPoint("LEFT", ui.thank, "RIGHT", 4, 0)
     ui.thank:HookScript("OnClick", function(_, _, down) if not down then StartThanks() end end)
 
     local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")

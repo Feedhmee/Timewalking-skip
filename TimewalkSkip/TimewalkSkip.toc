@@ -2,7 +2,7 @@
 ## Title: Timewalk Skip
 ## Notes: Runs a Timewalking raid skip group: listing, invites, quest sharing, thank-you message and leaving.
 ## Author: Feedhmee
-## Version: 0.4.0
+## Version: 0.5.0
 ## IconTexture: Interface\Icons\Spell_Holy_BorrowedTime
 ## SavedVariables: TimewalkSkipDB
 ## AddonCompartmentFunc: TimewalkSkip_Toggle

@@ -130,7 +130,7 @@ def game(**kw):
 log = lambda G: list(G.log.values())
 said = lambda G: " | ".join(G.printed.values())
 
-def start(G, auto=False, name="Black Temple skip"):
+def start(G, auto=False, name="TW Black Temple skip"):
     G.name = name
     assert G.press("1. List"); G.listed(auto)
 
@@ -146,7 +146,12 @@ def test_whole_run():
     G.inst = "raid"; G.fire("PLAYER_ENTERING_WORLD")
     assert G.press("4. Blue"); G.advance(60)
     assert [tuple(c.values()) for c in G.chat.values()] == [(TEXT, "RAID_WARNING", t) for t in (0, 5, 10)]
-    assert log(G)[-1] == "leave 15"
+    assert not any(x.startswith("leave") for x in log(G))      # leaving is its own button
+    assert G.press("5. Leave"); assert log(G)[-1].startswith("leave")
+
+def test_leaving_ends_the_thank_you():
+    lua, G = game(members=5, raid=True, inst="raid"); G.press("4. Blue"); G.press("5. Leave"); G.advance(60)
+    assert len(G.chat) == 1 and sum(x.startswith("leave") for x in log(G)) == 1
 
 def test_old_typo_is_replaced():
     lua, G = game(); lua.globals().TimewalkSkipDB.message = TEXT.replace("appreciated", "appriciated")
@@ -158,7 +163,7 @@ def test_marker_button():
     assert (b.attrs.type, b.attrs.unit, b.attrs.marker, b.attrs.action) == ("raidtarget", "player", 6, "set")
 
 def test_name_must_be_typed():
-    lua, G = game(); G.name = "Black Temple"
+    lua, G = game(); G.name = "Black Temple skip"
     G.press("1. List"); assert log(G) == [] and "Type the group name" in said(G)
 
 def test_game_auto_accept_is_left_alone():
@@ -187,12 +192,12 @@ def test_outside_the_raid_nothing_is_sent():
     assert len(G.chat) == 0 and "leave" not in " ".join(log(G))
 
 def test_missing_quest_and_week():
-    lua, G = game(aura=335149, quest=False); start(G, name="ulduar SKIP"); G.join(2)
+    lua, G = game(aura=335149, quest=False); start(G, name="tw ulduar SKIP"); G.join(2)
     G.press("2. Close"); assert "already finished" in said(G) and "Ulduar" in said(G)
 
 def test_copy_moves_on_to_the_name_box():
     lua, G = game(); assert G.press("Copy")
-    assert G.focus.text == "Black Temple skip" and G.focus.shown
+    assert G.focus.text == "TW Black Temple skip" and G.focus.shown
     copy = G.focus; copy.scripts.OnKeyDown(copy, "C"); G.advance(1)
     assert not copy.shown and lua.eval("G.focus == LFGListFrame.EntryCreation.Name")
 
